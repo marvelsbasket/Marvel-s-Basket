@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Res,
   UploadedFile,
@@ -26,10 +27,13 @@ import { SellersService } from './sellers.service';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import {
   CreateSellerApplicationDto,
+  RequestBankUpdateDto,
+  UpdateBusinessHoursDto,
   UpdateSellerApplicationDto,
   UpdateSellerProfileDto,
   UpdateSellerStoreDto,
   UploadSellerDocumentDto,
+  UploadStoreImageDto,
 } from './dto';
 import { Response } from 'express';
 import * as crypto from 'crypto';
@@ -102,6 +106,45 @@ export class SellersController {
   @ApiOperation({ summary: 'Update permitted seller store information' })
   async updateMyStore(@CurrentUser('id') userId: string, @Body() dto: UpdateSellerStoreDto) {
     return this.sellersService.updateStore(userId, dto);
+  }
+
+  @Get('me/business-hours')
+  @ApiOperation({ summary: 'Retrieve per-day store business hours' })
+  async getMyBusinessHours(@CurrentUser('id') userId: string) {
+    return this.sellersService.getBusinessHours(userId);
+  }
+
+  @Put('me/business-hours')
+  @ApiOperation({ summary: 'Update per-day store business hours' })
+  async updateMyBusinessHours(
+    @CurrentUser('id') userId: string,
+    @Body() dto: UpdateBusinessHoursDto,
+  ) {
+    return this.sellersService.updateBusinessHours(userId, dto);
+  }
+
+  @Post('me/store/image')
+  @ApiOperation({ summary: 'Upload store branding or facility image (logo, banner, storefront, interior)' })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file'))
+  async uploadStoreImage(
+    @CurrentUser('id') userId: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body() dto: UploadStoreImageDto,
+  ) {
+    return this.sellersService.uploadStoreImage(userId, file, dto.imageType);
+  }
+
+  @Get('me/bank')
+  @ApiOperation({ summary: 'Retrieve masked bank details and verification status' })
+  async getMyBankDetails(@CurrentUser('id') userId: string) {
+    return this.sellersService.getBankDetails(userId);
+  }
+
+  @Post('me/bank-update-request')
+  @ApiOperation({ summary: 'Submit a bank account update request for admin verification' })
+  async requestBankUpdate(@CurrentUser('id') userId: string, @Body() dto: RequestBankUpdateDto) {
+    return this.sellersService.requestBankUpdate(userId, dto);
   }
 
   @Post('me/documents')

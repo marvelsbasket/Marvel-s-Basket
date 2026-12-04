@@ -866,7 +866,7 @@ Important events must trigger the appropriate notifications without blocking cri
 # 20. Phase 18 — Seller Dashboard
 
 **Priority:** High  
-**Status:** Not Started
+**Status:** Completed
 
 ### Objective
 
@@ -888,15 +888,15 @@ Provide sellers with a centralized interface for managing their marketplace oper
 
 ### Tasks
 
-- [ ] Build seller dashboard layout.
-- [ ] Implement seller overview APIs.
-- [ ] Implement product management screens.
-- [ ] Implement inventory screens.
-- [ ] Implement order management screens.
-- [ ] Implement sales reports.
-- [ ] Implement earnings views.
-- [ ] Implement account settings.
-- [ ] Enforce seller-level data isolation.
+- [x] Build seller dashboard layout.
+- [x] Implement seller overview APIs.
+- [x] Implement product management screens.
+- [x] Implement inventory screens.
+- [x] Implement order management screens.
+- [x] Implement sales reports.
+- [x] Implement earnings views.
+- [x] Implement account settings.
+- [x] Enforce seller-level data isolation.
 
 ### Deliverables
 
