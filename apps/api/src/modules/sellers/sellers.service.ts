@@ -1,10 +1,18 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { EmailService } from '../email/email.service';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
 import {
   CreateSellerApplicationDto,
+  RequestBankUpdateDto,
+  StoreImageType,
+  UpdateBusinessHoursDto,
   UpdateSellerApplicationDto,
   UploadSellerDocumentDto,
   UpdateSellerProfileDto,
@@ -657,6 +665,8 @@ export class SellersService {
       throw new NotFoundException('Seller not found');
     }
 
+    this.assertOperationalSeller(seller);
+
     const updated = await this.prisma.sellerProfile.update({
       where: { sellerId: seller.id },
       data: {
@@ -671,6 +681,8 @@ export class SellersService {
         postalCode: dto.postalCode ?? seller.profile?.postalCode,
       },
     });
+
+    await this.recordAuditLog(userId, 'SELLER_PROFILE_UPDATED', 'SellerProfile', seller.id, dto);
 
     return updated;
   }
@@ -716,6 +728,8 @@ export class SellersService {
       throw new NotFoundException('Seller not found');
     }
 
+    this.assertOperationalSeller(seller);
+
     if (dto.storeDisplayName) {
       await this.prisma.seller.update({
         where: { id: seller.id },
@@ -738,6 +752,8 @@ export class SellersService {
         storeInteriorPhotoUrl: dto.storeInteriorPhotoUrl ?? seller.profile?.storeInteriorPhotoUrl,
       },
     });
+
+    await this.recordAuditLog(userId, 'SELLER_STORE_UPDATED', 'Seller', seller.id, dto);
 
     return {
       storeDisplayName: dto.storeDisplayName || seller.storeDisplayName,
@@ -835,6 +851,271 @@ export class SellersService {
       // Step 5
       documents,
       statusHistory: seller.statusHistory || [],
+    };
+  }
+
+  private assertOperationalSeller(seller: { status: SellerStatus }) {
+    if (seller.status !== SellerStatus.APPROVED_ACTIVE && seller.status !== SellerStatus.APPROVED) {
+      throw new ForbiddenException({
+        code: 'SELLER_NOT_ACTIVE',
+        message: `Store is currently ${seller.status}. Only APPROVED_ACTIVE sellers can perform operational store updates.`,
+        sellerStatus: seller.status,
+      });
+    }
+  }
+
+  private async recordAuditLog(
+    actorUserId: string,
+    action: string,
+    entityType: string,
+    entityId: string,
+    newValues?: unknown,
+  ) {
+    try {
+      await this.prisma.auditLog.create({
+        data: {
+          actorUserId,
+          action,
+          entityType,
+          entityId,
+          newValues: newValues ? (newValues as Prisma.InputJsonValue) : undefined,
+        },
+      });
+    } catch {
+      // Audit log failure must not block primary operation
+    }
+  }
+
+  /**
+   * Get per-day business hours for the seller's store.
+   */
+  async getBusinessHours(userId: string) {
+    const seller = await this.prisma.seller.findUnique({
+      where: { ownerUserId: userId },
+      include: {
+        profile: true,
+        businessHours: { orderBy: { dayOfWeek: 'asc' } },
+      },
+    });
+
+    if (!seller) {
+      throw new NotFoundException('Seller not found');
+    }
+
+    if (seller.businessHours.length > 0) {
+      return seller.businessHours;
+    }
+
+    const defaultOpen = seller.profile?.openingTime || '07:00';
+    const defaultClose = seller.profile?.closingTime || '22:00';
+    return Array.from({ length: 7 }, (_, dayOfWeek) => ({
+      dayOfWeek,
+      openingTime: defaultOpen,
+      closingTime: defaultClose,
+      isClosed: false,
+    }));
+  }
+
+  /**
+   * Update per-day business hours for an approved active seller.
+   */
+  async updateBusinessHours(userId: string, dto: UpdateBusinessHoursDto) {
+    const seller = await this.prisma.seller.findUnique({
+      where: { ownerUserId: userId },
+    });
+
+    if (!seller) {
+      throw new NotFoundException('Seller not found');
+    }
+
+    this.assertOperationalSeller(seller);
+
+    for (const item of dto.hours) {
+      if (!item.isClosed && item.openingTime >= item.closingTime) {
+        throw new BadRequestException(
+          `Opening time must be earlier than closing time for day ${item.dayOfWeek}`,
+        );
+      }
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const item of dto.hours) {
+        await tx.sellerBusinessHours.upsert({
+          where: {
+            sellerId_dayOfWeek: {
+              sellerId: seller.id,
+              dayOfWeek: item.dayOfWeek,
+            },
+          },
+          update: {
+            openingTime: item.openingTime,
+            closingTime: item.closingTime,
+            isClosed: item.isClosed,
+          },
+          create: {
+            sellerId: seller.id,
+            dayOfWeek: item.dayOfWeek,
+            openingTime: item.openingTime,
+            closingTime: item.closingTime,
+            isClosed: item.isClosed,
+          },
+        });
+      }
+    });
+
+    await this.recordAuditLog(userId, 'SELLER_BUSINESS_HOURS_UPDATED', 'Seller', seller.id, {
+      daysUpdated: dto.hours.length,
+    });
+
+    return this.getBusinessHours(userId);
+  }
+
+  /**
+   * Upload a store branding/photo image to Cloudinary and update SellerProfile.
+   * Preserves existing image if upload fails.
+   */
+  async uploadStoreImage(userId: string, file: Express.Multer.File, imageType: StoreImageType) {
+    if (!file) {
+      throw new BadRequestException('Image file is required');
+    }
+    const allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedMimes.includes(file.mimetype)) {
+      throw new BadRequestException('Only JPEG, PNG, and WebP images are supported');
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      throw new BadRequestException('Image size must not exceed 5 MB');
+    }
+
+    const seller = await this.prisma.seller.findUnique({
+      where: { ownerUserId: userId },
+      include: { profile: true },
+    });
+    if (!seller) {
+      throw new NotFoundException('Seller not found');
+    }
+    this.assertOperationalSeller(seller);
+
+    const uploadResult = await this.cloudinary.uploadImage(file, {
+      folder: `marvels-basket/stores/${seller.id}`,
+      tags: ['store-media', imageType.toLowerCase()],
+    });
+
+    const data: Prisma.SellerProfileUpdateInput = {};
+    if (imageType === StoreImageType.LOGO) data.logoUrl = uploadResult.secureUrl;
+    if (imageType === StoreImageType.BANNER) data.bannerUrl = uploadResult.secureUrl;
+    if (imageType === StoreImageType.STOREFRONT) {
+      data.storefrontPhotoUrl = uploadResult.secureUrl;
+      data.storefrontPhotoPublicId = uploadResult.publicId;
+    }
+    if (imageType === StoreImageType.INTERIOR) {
+      data.storeInteriorPhotoUrl = uploadResult.secureUrl;
+      data.storeInteriorPhotoPublicId = uploadResult.publicId;
+    }
+
+    await this.prisma.sellerProfile.update({
+      where: { sellerId: seller.id },
+      data,
+    });
+
+    await this.recordAuditLog(userId, 'SELLER_STORE_IMAGE_UPDATED', 'SellerProfile', seller.id, {
+      imageType,
+      publicId: uploadResult.publicId,
+    });
+
+    return {
+      imageType,
+      url: uploadResult.secureUrl,
+      publicId: uploadResult.publicId,
+    };
+  }
+
+  /**
+   * Retrieve masked bank details for the authenticated seller.
+   * Never returns encrypted or plaintext bank account numbers.
+   */
+  async getBankDetails(userId: string) {
+    const seller = await this.prisma.seller.findUnique({
+      where: { ownerUserId: userId },
+      select: {
+        id: true,
+        status: true,
+        bankAccountHolderName: true,
+        bankAccountNumberMasked: true,
+        bankIfscCode: true,
+        bankName: true,
+        bankAccountType: true,
+        upiId: true,
+      },
+    });
+
+    if (!seller) {
+      throw new NotFoundException('Seller not found');
+    }
+
+    const pendingRequest = await this.prisma.auditLog.findFirst({
+      where: {
+        entityType: 'SellerBankUpdateRequest',
+        entityId: seller.id,
+        action: 'BANK_UPDATE_REQUESTED',
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return {
+      sellerId: seller.id,
+      verificationStatus:
+        seller.status === SellerStatus.APPROVED_ACTIVE ? 'VERIFIED' : seller.status,
+      bankAccountHolderName: seller.bankAccountHolderName,
+      bankAccountNumberMasked: seller.bankAccountNumberMasked,
+      bankIfscCode: seller.bankIfscCode,
+      bankName: seller.bankName,
+      bankAccountType: seller.bankAccountType,
+      upiId: seller.upiId,
+      lastUpdateRequestAt: pendingRequest?.createdAt ?? null,
+    };
+  }
+
+  /**
+   * Submit a bank account update request for administrative verification.
+   * Does not auto-approve or overwrite verified bank details directly.
+   */
+  async requestBankUpdate(userId: string, dto: RequestBankUpdateDto) {
+    const seller = await this.prisma.seller.findUnique({
+      where: { ownerUserId: userId },
+      select: { id: true, status: true },
+    });
+
+    if (!seller) {
+      throw new NotFoundException('Seller not found');
+    }
+
+    this.assertOperationalSeller(seller);
+
+    const maskedNewAccount = `••••${dto.bankAccountNumber.slice(-4)}`;
+
+    await this.recordAuditLog(
+      userId,
+      'BANK_UPDATE_REQUESTED',
+      'SellerBankUpdateRequest',
+      seller.id,
+      {
+        bankAccountHolderName: dto.bankAccountHolderName,
+        bankAccountNumberMasked: maskedNewAccount,
+        bankIfscCode: dto.bankIfscCode,
+        bankName: dto.bankName,
+        bankAccountType: dto.bankAccountType,
+        upiId: dto.upiId || null,
+        reason: dto.reason || null,
+      },
+    );
+
+    return {
+      submitted: true,
+      message:
+        'Bank details update request submitted for administrative verification. Existing verified bank details remain active until approved.',
+      requestedAccountMasked: maskedNewAccount,
+      bankIfscCode: dto.bankIfscCode,
+      bankName: dto.bankName,
     };
   }
 }

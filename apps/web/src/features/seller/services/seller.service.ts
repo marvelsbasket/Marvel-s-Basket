@@ -155,4 +155,88 @@ export class SellerService {
     const res = await apiClient.patch<Record<string, unknown>>(ENDPOINTS.SELLERS.STORE, data);
     return res.data!;
   }
+
+  static async getBusinessHours(): Promise<
+    Array<{ dayOfWeek: number; openingTime: string; closingTime: string; isClosed: boolean }>
+  > {
+    const res = await apiClient.get<
+      Array<{ dayOfWeek: number; openingTime: string; closingTime: string; isClosed: boolean }>
+    >(ENDPOINTS.SELLERS.BUSINESS_HOURS);
+    return res.data || [];
+  }
+
+  static async updateBusinessHours(
+    hours: Array<{ dayOfWeek: number; openingTime: string; closingTime: string; isClosed: boolean }>,
+  ): Promise<
+    Array<{ dayOfWeek: number; openingTime: string; closingTime: string; isClosed: boolean }>
+  > {
+    const res = await apiClient.put<
+      Array<{ dayOfWeek: number; openingTime: string; closingTime: string; isClosed: boolean }>
+    >(ENDPOINTS.SELLERS.BUSINESS_HOURS, { hours });
+    return res.data || [];
+  }
+
+  static async uploadStoreImage(
+    file: File,
+    imageType: 'LOGO' | 'BANNER' | 'STOREFRONT' | 'INTERIOR',
+  ): Promise<{ imageType: string; url: string; publicId: string }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('imageType', imageType);
+    const res = await apiClient.post<{ imageType: string; url: string; publicId: string }>(
+      ENDPOINTS.SELLERS.STORE_IMAGE,
+      formData,
+    );
+    return res.data!;
+  }
+
+  static async getBankDetails(): Promise<{
+    sellerId: string;
+    verificationStatus: string;
+    bankAccountHolderName: string | null;
+    bankAccountNumberMasked: string | null;
+    bankIfscCode: string | null;
+    bankName: string | null;
+    bankAccountType: string | null;
+    upiId: string | null;
+    lastUpdateRequestAt: string | null;
+  }> {
+    const res = await apiClient.get<{
+      sellerId: string;
+      verificationStatus: string;
+      bankAccountHolderName: string | null;
+      bankAccountNumberMasked: string | null;
+      bankIfscCode: string | null;
+      bankName: string | null;
+      bankAccountType: string | null;
+      upiId: string | null;
+      lastUpdateRequestAt: string | null;
+    }>(ENDPOINTS.SELLERS.BANK);
+    return res.data!;
+  }
+
+  static async requestBankUpdate(data: {
+    bankAccountHolderName: string;
+    bankAccountNumber: string;
+    bankIfscCode: string;
+    bankName: string;
+    bankAccountType: string;
+    upiId?: string;
+    reason?: string;
+  }): Promise<{
+    submitted: boolean;
+    message: string;
+    requestedAccountMasked: string;
+    bankIfscCode: string;
+    bankName: string;
+  }> {
+    const res = await apiClient.post<{
+      submitted: boolean;
+      message: string;
+      requestedAccountMasked: string;
+      bankIfscCode: string;
+      bankName: string;
+    }>(ENDPOINTS.SELLERS.BANK_UPDATE_REQUEST, data);
+    return res.data!;
+  }
 }

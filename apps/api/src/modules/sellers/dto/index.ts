@@ -7,3 +7,6 @@ export * from './admin-suspend-seller.dto';
 export * from './query-sellers.dto';
 export * from './update-seller-profile.dto';
 export * from './update-seller-store.dto';
+export * from './update-business-hours.dto';
+export * from './request-bank-update.dto';
+export * from './upload-store-image.dto';
