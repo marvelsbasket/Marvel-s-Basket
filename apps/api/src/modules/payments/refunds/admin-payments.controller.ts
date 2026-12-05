@@ -77,4 +77,15 @@ export class AdminPaymentsController {
   async getRefundDetail(@Param('refundId') refundId: string) {
     return this.refundsService.getAdminRefundDetail(refundId);
   }
+
+  @Post('refunds/:refundId/retry')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Retry a failed refund through the payment gateway' })
+  @ResponseMessage('Refund retry initiated')
+  async retryRefund(
+    @Param('refundId') refundId: string,
+    @CurrentUser('id') adminUserId: string,
+  ) {
+    return this.refundsService.retryFailedRefund(refundId, adminUserId);
+  }
 }
