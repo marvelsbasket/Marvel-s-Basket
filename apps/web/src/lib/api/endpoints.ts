@@ -299,4 +299,18 @@ export const ENDPOINTS = {
     HEALTH: '/admin/notifications/health',
     RETRY_DELIVERY: (id: string) => `/admin/notifications/deliveries/${id}/retry`,
   },
+  ADMIN_DASHBOARD: {
+    OVERVIEW: '/admin/dashboard/overview',
+    REPORTS_MARKETPLACE: '/admin/reports/marketplace',
+    REPORTS_EXPORT: '/admin/reports/orders-export',
+    CUSTOMERS: '/admin/customers',
+    CUSTOMER_DETAIL: (id: string) => `/admin/customers/${id}`,
+    CUSTOMER_SUSPEND: (id: string) => `/admin/customers/${id}/suspend`,
+    CUSTOMER_REACTIVATE: (id: string) => `/admin/customers/${id}/reactivate`,
+    AUDIT_LOGS: '/admin/audit-logs',
+    AUDIT_LOG_DETAIL: (id: string) => `/admin/audit-logs/${id}`,
+    SETTINGS: '/admin/settings',
+    SETTING_UPDATE: (key: string) => `/admin/settings/${key}`,
+    RETRY_REFUND: (refundId: string) => `/admin/refunds/${refundId}/retry`,
+  },
 } as const;

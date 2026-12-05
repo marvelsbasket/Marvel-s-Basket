@@ -385,4 +385,46 @@ export class RefundsService {
     }
     return mapRefundSummary(refund);
   }
+
+  /**
+   * Retry a FAILED refund by creating a fresh gateway refund for the same amount
+   * using the existing idempotent createRefund pipeline.
+   */
+  async retryFailedRefund(refundId: string, adminUserId: string): Promise<RefundSummaryItem> {
+    const failedRefund = await this.prisma.refund.findUnique({
+      where: { id: refundId },
+    });
+    if (!failedRefund) {
+      throw new NotFoundException('Refund not found.');
+    }
+    if (failedRefund.status !== RefundStatus.FAILED) {
+      throw new BadRequestException(
+        `Only FAILED refunds can be retried. Current status: ${failedRefund.status}`,
+      );
+    }
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorUserId: adminUserId,
+        action: 'REFUND_RETRY_REQUESTED',
+        entityType: 'Refund',
+        entityId: failedRefund.id,
+        newValues: {
+          paymentId: failedRefund.paymentId,
+          orderId: failedRefund.orderId,
+          amount: Number(failedRefund.amount),
+        },
+      },
+    });
+
+    return this.createRefund(
+      adminUserId,
+      failedRefund.paymentId,
+      {
+        amount: Number(failedRefund.amount),
+        reason: failedRefund.reason || 'Admin retry of failed refund',
+        idempotencyKey: `retry_${failedRefund.id}_${Date.now()}`,
+      },
+    );
+  }
 }
